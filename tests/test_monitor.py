@@ -116,13 +116,17 @@ class MonitorScriptTest(unittest.TestCase):
             self.posts.append(json)
             return Resp(200, {})
 
+        exit_code = 0
         with patch("builtins.open", self.redirect_open), patch(
             "os.replace", self.redirect_replace
         ), patch("requests.get", fake_get), patch("requests.post", fake_post), patch.object(
             sys, "argv", ["algorand_monitor", *argv]
         ), contextlib.redirect_stdout(stdout):
-            runpy.run_path(str(SCRIPT), run_name="__main__")
-        return stdout.getvalue()
+            try:
+                runpy.run_path(str(SCRIPT), run_name="__main__")
+            except SystemExit as error:
+                exit_code = error.code
+        return stdout.getvalue(), exit_code
 
     def indexer_urls(self):
         return [url for url, _params in self.calls if "/v2/transactions" in url]
@@ -143,8 +147,9 @@ class MonitorScriptTest(unittest.TestCase):
                 )
             return Resp(200, {"current-round": 200, "transactions": []})
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(
             [body["content"] for body in self.posts],
             [
@@ -162,8 +167,9 @@ class MonitorScriptTest(unittest.TestCase):
                 return Resp(200, {"last-round": 500})
             return Resp(200, {"current-round": 180, "transactions": []})
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertNotIn("All Indexer endpoints failed to respond.", self.log_text())
         self.assertEqual(self.read_saved_round(), "180")
@@ -177,8 +183,9 @@ class MonitorScriptTest(unittest.TestCase):
                 return Resp(200, {"last-round": 500})
             return Resp(500, {})
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertEqual(self.read_saved_round(), "100")
         self.assertIn("All Indexer endpoints failed to respond.", self.log_text())
@@ -193,8 +200,9 @@ class MonitorScriptTest(unittest.TestCase):
                 return Resp(500, {})
             return Resp(200, {"current-round": 180, "transactions": []})
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertNotIn("All Indexer endpoints failed to respond.", self.log_text())
         self.assertEqual(self.read_saved_round(), "180")
@@ -225,8 +233,9 @@ class MonitorScriptTest(unittest.TestCase):
                 },
             )
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(
             [body["content"] for body in self.posts],
             [
@@ -273,8 +282,9 @@ class MonitorScriptTest(unittest.TestCase):
                 )
             return Resp(200, {"current-round": 500, "transactions": []})
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertEqual(self.read_saved_round(), "500")
 
@@ -290,8 +300,9 @@ class MonitorScriptTest(unittest.TestCase):
                 },
             )
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertIsNone(self.read_saved_round())
         self.assertIn("All Algod endpoints failed to respond.", self.log_text())
@@ -310,8 +321,9 @@ class MonitorScriptTest(unittest.TestCase):
                 },
             )
 
-        self.run_script([], transport)
+        _stdout, exit_code = self.run_script([], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertEqual(self.posts, [])
         self.assertEqual(self.read_saved_round(), "nope")
 
@@ -324,9 +336,11 @@ class MonitorScriptTest(unittest.TestCase):
                 {"current-round": 180, "transactions": [asset("Maple St", "MAPLE", 150)]},
             )
 
-        stdout = self.run_script(["--last"], transport)
+        stdout, exit_code = self.run_script(["--last"], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertIn("No assets found.", stdout)
+        self.assertNotIn("All Indexer endpoints failed to respond.", stdout)
         self.assertNotIn("All Indexer endpoints failed to respond.", self.log_text())
         self.assertEqual(self.indexer_urls(), ["https://idx-a.example/v2/transactions"])
 
@@ -339,10 +353,35 @@ class MonitorScriptTest(unittest.TestCase):
                 {"current-round": 180, "transactions": [asset("Maple St", "MAPLE", 150)]},
             )
 
-        stdout = self.run_script(["--last"], transport)
+        stdout, exit_code = self.run_script(["--last"], transport)
 
+        self.assertEqual(exit_code, 0)
         self.assertIn("Last asset: Maple St (ID: 42)", stdout)
         self.assertEqual((self.tmp / "primary_indexer.txt").read_text(), "https://idx-b.example")
+
+    def test_last_command_all_indexers_failed_is_not_no_assets(self):
+        def transport(url, params):
+            return Resp(500, {})
+
+        stdout, exit_code = self.run_script(["--last"], transport)
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("All Indexer endpoints failed to respond.", stdout)
+        self.assertNotIn("No assets found.", stdout)
+        self.assertIn("All Indexer endpoints failed to respond.", self.log_text())
+
+    def test_send_last_asset_all_indexers_failed_does_not_claim_empty(self):
+        def transport(url, params):
+            return Resp(500, {})
+
+        stdout, exit_code = self.run_script(
+            ["--send-last-asset", "--webhook", "prod"], transport
+        )
+
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(self.posts, [])
+        self.assertIn("All Indexer endpoints failed to respond.", stdout)
+        self.assertNotIn("No assets found to send.", stdout)
 
 
 if __name__ == "__main__":
