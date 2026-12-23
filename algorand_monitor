@@ -180,10 +180,14 @@ def get_last_n_assets(n):
                     break
         return assets
 
-    found = first_success("indexer", fetch)
-    if found is None:
-        return []
-    return found
+    return first_success("indexer", fetch)
+
+def require_last_assets(n):
+    assets = get_last_n_assets(n)
+    if assets is None:
+        print("All Indexer endpoints failed to respond.")
+        exit(1)
+    return assets
 
 def poll():
     saved = read_saved_round()
@@ -251,7 +255,7 @@ if __name__ == "__main__":
             send_notification(webhook, "TEST_ID", "TEST_ASSET", "TEST_UNIT")
             print(f"Test notification sent to {args.webhook}")
         elif args.send_last_asset:
-            assets = get_last_n_assets(1)
+            assets = require_last_assets(1)
             if assets:
                 asset_id, asset_name, unit_name = assets[0]
                 send_notification(webhook, asset_id, asset_name, unit_name)
@@ -260,7 +264,7 @@ if __name__ == "__main__":
                 print("No assets found to send.")
         elif args.send_last_n:
             n = args.send_last_n
-            assets = get_last_n_assets(n)
+            assets = require_last_assets(n)
             if assets:
                 for asset_id, asset_name, unit_name in assets:
                     send_notification(webhook, asset_id, asset_name, unit_name)
@@ -274,14 +278,14 @@ if __name__ == "__main__":
         save_config(config)
         print("Production webhook updated successfully.")
     elif args.last:
-        assets = get_last_n_assets(1)
+        assets = require_last_assets(1)
         if assets:
             asset_id, asset_name, unit_name = assets[0]
             print(f"Last asset: {asset_name} (ID: {asset_id})")
         else:
             print("No assets found.")
     elif args.last_n:
-        assets = get_last_n_assets(args.last_n)
+        assets = require_last_assets(args.last_n)
         if assets:
             for asset_id, asset_name, unit_name in assets:
                 print(f"Asset: {asset_name} (ID: {asset_id})")
